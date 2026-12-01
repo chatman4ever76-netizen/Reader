@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Read It To Me</title>
+<style>
+:root{
+  --bg:#f6f4ef; --surface:#ffffff; --ink:#1d2330; --muted:#5d6577; --line:#d9d5c9;
+  --accent:#1f4fd8; --accent-ink:#ffffff; --hl:#ffe58a;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#14171f; --surface:#1d212c; --ink:#eceff6; --muted:#9aa3b5; --line:#2e3444;
+    --accent:#7aa2ff; --accent-ink:#10131a; --hl:#5a4a10;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#14171f; --surface:#1d212c; --ink:#eceff6; --muted:#9aa3b5; --line:#2e3444;
+  --accent:#7aa2ff; --accent-ink:#10131a; --hl:#5a4a10;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Georgia,"Iowan Old Style","Times New Roman",serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.6rem;margin:0 0 4px;letter-spacing:-.01em}
+p.sub{margin:0 0 18px;color:var(--muted);font-size:.95rem}
+textarea{width:100%;min-height:220px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;resize:vertical}
+textarea:focus,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+button{font:600 1rem system-ui,-apple-system,"Segoe UI",sans-serif;padding:14px 18px;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);flex:1 1 140px}
+button:disabled{opacity:.45;cursor:default}
+label{display:block;font:600 .9rem system-ui,sans-serif;margin:14px 0 6px}
+select,input[type=range]{width:100%}
+select{padding:12px;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:1rem system-ui,sans-serif}
+.speed{display:flex;align-items:center;gap:12px}
+.speed output{min-width:3.2em;text-align:right;font:600 .95rem system-ui,sans-serif}
+#now{margin-top:18px;padding:14px;border-radius:10px;background:var(--surface);border:1px solid var(--line);display:none}
+#now mark{background:var(--hl);color:inherit;padding:0 2px;border-radius:3px}
+#status{margin-top:10px;color:var(--muted);font:.9rem system-ui,sans-serif;min-height:1.3em}
+</style>
+</head>
+<body>
+<main>
+  <h1>Read it to me</h1>
+  <p class="sub">Paste any text, press play, and your phone reads it aloud. It runs on your device, so there’s no limit.</p>
+
+  <textarea id="text" placeholder="Paste text here…" aria-label="Text to read"></textarea>
+
+  <div class="row">
+    <button class="primary" id="play">Play</button>
+    <button id="pause" disabled>Pause</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="paste">Paste</button>
+  </div>
+
+  <label for="voice">Voice</label>
+  <select id="voice"></select>
+
+  <label for="rate">Speed</label>
+  <div class="speed">
+    <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+    <output id="rateOut">1.0×</output>
+  </div>
+
+  <div id="now" aria-live="polite"></div>
+  <div id="status"></div>
+</main>
+
+<script>
+(function(){
+  var synth = window.speechSynthesis;
+  var $ = function(id){return document.getElementById(id)};
+  var text=$('text'), play=$('play'), pause=$('pause'), stop=$('stop'), paste=$('paste');
+  var voiceSel=$('voice'), rate=$('rate'), rateOut=$('rateOut'), now=$('now'), status=$('status');
+  var chunks=[], idx=0, state='idle', voices=[];
+
+  function store(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+  function load(k){try{return localStorage.getItem(k)}catch(e){return null}}
+  function setStatus(s){status.textContent=s}
+
+  if(!synth){
+    setStatus('This browser doesn’t support speech. Try Chrome, Safari, or Edge.');
+    play.disabled=true; return;
+  }
+
+  function loadVoices(){
+    voices = synth.getVoices().filter(function(v){return /^en/i.test(v.lang)});
+    if(!voices.length) voices = synth.getVoices();
+    var saved = load('voice');
+    voiceSel.innerHTML='';
+    voices.forEach(function(v,i){
+      var o=document.createElement('option');
+      o.value=v.voiceURI; o.textContent=v.name+' ('+v.lang+')';
+      if(v.voiceURI===saved) o.selected=true;
+      voiceSel.appendChild(o);
+    });
+  }
+  loadVoices();
+  if(synth.onvoiceschanged!==undefined) synth.onvoiceschanged=loadVoices;
+
+  var savedRate=load('rate'); if(savedRate){rate.value=savedRate}
+  function showRate(){rateOut.textContent=parseFloat(rate.value).toFixed(1)+'×'}
+  showRate();
+  rate.addEventListener('input',function(){showRate();store('rate',rate.value)});
+  voiceSel.addEventListener('change',function(){store('voice',voiceSel.value)});
+
+  // Split into short pieces: phones cut off long utterances.
+  function split(t){
+    var parts = t.replace(/\r/g,'').split(/(?<=[.!?…])\s+|\n+/);
+    var out=[];
+    parts.forEach(function(p){
+      p=p.trim(); if(!p) return;
+      while(p.length>220){
+        var cut=p.lastIndexOf(',',220); if(cut<80) cut=p.lastIndexOf(' ',220); if(cut<1) cut=220;
+        out.push(p.slice(0,cut+1).trim()); p=p.slice(cut+1).trim();
+      }
+      if(p) out.push(p);
+    });
+    return out;
+  }
+
+  function buttons(){
+    play.disabled = state==='playing';
+    play.textContent = state==='paused' ? 'Resume' : 'Play';
+    pause.disabled = state!=='playing';
+    stop.disabled = state==='idle';
+  }
+
+  function showNow(){
+    if(!chunks.length){now.style.display='none';return}
+    now.style.display='block';
+    now.textContent='';
+    var before=chunks.slice(Math.max(0,idx-1),idx).join(' ');
+    if(before){now.appendChild(document.createTextNode(before+' '))}
+    var m=document.createElement('mark'); m.textContent=chunks[idx]||''; now.appendChild(m);
+    var after=chunks.slice(idx+1,idx+3).join(' ');
+    if(after){now.appendChild(document.createTextNode(' '+after))}
+  }
+
+  function speakNext(){
+    if(state!=='playing') return;
+    if(idx>=chunks.length){state='idle';buttons();setStatus('Finished.');now.style.display='none';return}
+    showNow();
+    setStatus('Reading '+(idx+1)+' of '+chunks.length);
+    var u=new SpeechSynthesisUtterance(chunks[idx]);
+    var v=voices.filter(function(x){return x.voiceURI===voiceSel.value})[0];
+    if(v){u.voice=v;u.lang=v.lang}
+    u.rate=parseFloat(rate.value);
+    var myIdx=idx;
+    u.onend=function(){ if(state==='playing' && idx===myIdx){idx++;speakNext()} };
+    u.onerror=function(e){ if(e.error==='canceled'||e.error==='interrupted') return; setStatus('Speech error: '+e.error); state='idle'; buttons(); };
+    synth.speak(u);
+  }
+
+  play.addEventListener('click',function(){
+    if(state==='paused'){state='playing';buttons();synth.cancel();speakNext();return}
+    var t=text.value.trim();
+    if(!t){setStatus('Paste some text first.');return}
+    synth.cancel();
+    chunks=split(t); idx=0; state='playing'; buttons(); speakNext();
+  });
+  pause.addEventListener('click',function(){
+    state='paused'; synth.cancel(); buttons(); setStatus('Paused. Press Resume to continue.');
+  });
+  stop.addEventListener('click',function(){
+    state='idle'; synth.cancel(); buttons(); now.style.display='none'; setStatus('Stopped.');
+  });
+  paste.addEventListener('click',function(){
+    if(navigator.clipboard && navigator.clipboard.readText){
+      navigator.clipboard.readText().then(function(t){text.value=t;setStatus('Pasted.')})
+        .catch(function(){setStatus('Couldn’t read the clipboard. Long-press the box and choose Paste.')});
+    } else {setStatus('Long-press the box and choose Paste.')}
+  });
+  window.addEventListener('pagehide',function(){synth.cancel()});
+  buttons();
+})();
+</script>
+</body>
+</html>
